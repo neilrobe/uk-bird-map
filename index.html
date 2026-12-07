@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>UK Bird Map</title>
+  <meta name="description" content="Bird photography spots, eBird hotspots and rare-bird sightings across the UK.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bird Map">
+  <script>
+    // Apply the saved theme before anything is drawn (no white flash).
+    try {
+      var t = JSON.parse(localStorage.getItem('theme') || '"auto"');
+      if (t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="vendor/markercluster/MarkerCluster.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="map" aria-label="Map of the UK"></div>
+
+  <!-- Search bar + layer chips -->
+  <header class="topbar">
+    <div class="search-wrap">
+      <form id="search" class="search card" role="search" autocomplete="off">
+        <button type="button" id="menu-btn" class="icon-btn" aria-label="Open settings">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+        <input id="search-input" type="search" enterkeyhint="search"
+               placeholder="Search places, hotspots, my spots" aria-label="Search">
+        <button type="button" id="search-clear" class="icon-btn" aria-label="Clear search" hidden>
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <button type="submit" class="icon-btn search-go" aria-label="Search">
+          <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+        </button>
+      </form>
+      <div id="search-results" class="card results" hidden></div>
+    </div>
+    <div class="chips" role="toolbar" aria-label="Layers">
+      <button type="button" class="chip" id="chip-list" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>List
+      </button>
+      <button type="button" class="chip" id="chip-rare" aria-pressed="false">
+        <span class="dot dot-rare"></span><span id="rare-label">Rare birds</span>
+      </button>
+      <button type="button" class="chip" id="chip-flag" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg><span id="flag-label">Flagged</span>
+      </button>
+      <button type="button" class="chip" id="chip-ebird" aria-pressed="true">
+        <span class="dot dot-ebird"></span>eBird hotspots
+      </button>
+      <button type="button" class="chip" id="chip-spots" aria-pressed="true">
+        <span class="dot dot-spots"></span>My spots
+      </button>
+      <button type="button" class="chip" id="chip-filters" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span id="filters-label">Filters</span>
+      </button>
+    </div>
+    <div id="filters" class="card filters" hidden>
+      <div class="filters-head"><strong>Filter eBird hotspots</strong><button type="button" class="link-btn" id="filters-reset">Reset</button></div>
+      <label>Species recorded
+        <select id="f-minspp">
+          <option value="0">Any number</option>
+          <option value="50">50 or more</option>
+          <option value="100">100 or more</option>
+          <option value="150">150 or more</option>
+          <option value="200">200 or more</option>
+        </select>
+      </label>
+      <label>Last birded
+        <select id="f-active">
+          <option value="0">Any time</option>
+          <option value="7">In the last week</option>
+          <option value="30">In the last month</option>
+          <option value="365">In the last year</option>
+        </select>
+      </label>
+      <p class="muted tiny">Hotspots you've reviewed are always shown.</p>
+      <div class="filters-head"><strong>Filter my spots</strong></div>
+      <label>Rating
+        <select id="f-rating">
+          <option value="0">Any</option>
+          <option value="3">3★ and up</option>
+          <option value="4">4★ and up</option>
+          <option value="5">5★ only</option>
+        </select>
+      </label>
+      <label>Good in
+        <select id="f-month"><option value="0">Any month</option></select>
+      </label>
+      <label>Light
+        <select id="f-light">
+          <option value="">Any</option>
+          <option value="morning">Morning</option>
+          <option value="evening">Evening</option>
+        </select>
+      </label>
+      <label>Hide
+        <select id="f-hide">
+          <option value="">Any</option>
+          <option value="yes">Has a hide</option>
+          <option value="no">No hide</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <!-- Details panel (left on desktop, bottom sheet on phones) -->
+  <aside id="panel" class="panel card" aria-hidden="true" aria-label="Details">
+    <div class="sheet-handle" id="sheet-handle"><span></span></div>
+    <div class="panel-spacer"></div>
+    <div id="panel-body" class="panel-body"></div>
+  </aside>
+
+  <!-- Right-hand controls -->
+  <div class="controls">
+    <button type="button" id="add-btn" class="fab">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Add spot</span>
+    </button>
+    <button type="button" id="locate-btn" class="round-btn card" aria-label="Show my location">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
+    </button>
+    <div class="zoom card">
+      <button type="button" id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    </div>
+  </div>
+
+  <!-- Map / Satellite switcher -->
+  <button type="button" id="basemap-btn" class="basemap card" aria-label="Switch to satellite">
+    <span class="basemap-thumb" id="basemap-thumb"></span>
+    <span class="basemap-label" id="basemap-label">Satellite</span>
+  </button>
+
+  <div id="add-banner" class="banner card" hidden>
+    <span>Tap the map where the spot is</span>
+    <button type="button" class="link-btn" id="add-cancel">Cancel</button>
+  </div>
+  <div id="update-banner" class="banner card" hidden>
+    <span>A new version is available</span>
+    <button type="button" class="link-btn" id="update-reload">Reload</button>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span><button type="button" class="link-btn" id="toast-action" hidden></button>
+  </div>
+
+  <!-- Settings drawer -->
+  <div id="scrim" class="scrim" hidden></div>
+  <nav id="drawer" class="drawer" aria-hidden="true" aria-label="Settings">
+    <div class="drawer-head">
+      <img src="icons/favicon.svg" alt="" width="32" height="32">
+      <strong>UK Bird Map</strong>
+      <button type="button" class="icon-btn" id="drawer-close" aria-label="Close settings">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <section class="drawer-section">
+      <h2>Appearance</h2>
+      <div class="seg theme-seg" id="theme-seg" role="group" aria-label="Theme">
+        <button type="button" data-theme-opt="auto">Auto</button>
+        <button type="button" data-theme-opt="light">Light</button>
+        <button type="button" data-theme-opt="dark">Dark</button>
+      </div>
+      <p class="muted small">Auto follows your phone or computer's setting. Dark also darkens the street map.</p>
+    </section>
+
+    <section class="drawer-section">
+      <h2>Region</h2>
+      <select id="region-select" class="full-select" aria-label="Region"></select>
+      <p class="muted small">The whole UK shows every hotspot. Picking one nation loads fewer hotspots (quicker on older phones) and narrows bird searches, rare-bird alerts and charts to it. Your spots are kept either way.</p>
+    </section>
+
+    <section class="drawer-section">
+      <h2>eBird API key</h2>
+      <p class="muted">Stored only in this browser on this device. Never uploaded anywhere except to eBird.
+        <a href="https://ebird.org/api/keygen" target="_blank" rel="noopener">Get a free key</a>.</p>
+      <form id="key-form" class="key-row">
+        <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" aria-label="eBird API key">
+        <button type="button" class="icon-btn" id="key-show" aria-label="Show key">
+          <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button type="submit" class="btn primary">Save</button>
+      </form>
+      <button type="button" class="link-btn" id="key-forget" hidden>Remove key from this device</button>
+    </section>
+
+    <section class="drawer-section">
+      <h2>eBird hotspots</h2>
+      <p class="muted" id="hotspot-status">Not loaded yet.</p>
+      <button type="button" class="btn" id="hotspot-refresh">Refresh now</button>
+    </section>
+
+    <section class="drawer-section">
+      <h2>My spots</h2>
+      <p class="muted" id="spots-status">No spots yet.</p>
+      <div class="btn-row">
+        <button type="button" class="btn" id="export-btn">Export</button>
+        <button type="button" class="btn" id="import-btn">Import</button>
+      </div>
+      <p class="muted small">Use Export on one device and Import on another to copy your spots across. Importing merges and keeps the newest version of each spot. Photos you add stay on the device they were added on and aren't included in the export.</p>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </section>
+
+    <section class="drawer-section small muted">
+      <p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.
+        Satellite imagery © Esri and its partners. Place search by <a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a>.
+        Hotspots from <a href="https://ebird.org/" target="_blank" rel="noopener">eBird</a>, Cornell Lab of Ornithology.</p>
+      <p>Version <span id="app-version"></span></p>
+    </section>
+  </nav>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/markercluster/leaflet.markercluster.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
